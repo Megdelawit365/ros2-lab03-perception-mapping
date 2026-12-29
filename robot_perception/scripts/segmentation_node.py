@@ -40,6 +40,7 @@ def find_model(name):
         return name
     return os.path.join(get_package_share_directory("robot_perception"), "models", name)
 
+
 # mono8 labels: 0 is background
 MAX_OBJECTS = 255
 
@@ -55,7 +56,7 @@ def to_detection_array(result, header):
         detection.bbox.size_x = w
         detection.bbox.size_y = h
         hypothesis = ObjectHypothesisWithPose()
-        hypothesis.hypothesis.class_id = result.names[int(box.cls)]
+        hypothesis.hypothesis.class_id = str(int(box.cls))
         hypothesis.hypothesis.score = float(box.conf)
         detection.results.append(hypothesis)
         array.detections.append(detection)
@@ -91,8 +92,10 @@ class SegmentationNode(Node):
         self.model = YOLO(model_path)
         self.bridge = CvBridge()
 
-        self.create_subscription(Image, "camera/image", self.on_image, QoSProfile(depth=1))
-        self.segments_pub = self.create_publisher(Detection2DArray, "segments", 10)
+        self.create_subscription(
+            Image, "camera/image", self.on_image, QoSProfile(depth=1))
+        self.segments_pub = self.create_publisher(
+            Detection2DArray, "segments", 10)
         self.labels_pub = self.create_publisher(Image, "segments/labels", 10)
         self.overlay_pub = self.create_publisher(Image, "segments/overlay", 1)
         self.get_logger().info(f"Segmenting with {model_path}")
@@ -109,7 +112,8 @@ class SegmentationNode(Node):
         )[0]
 
         self.segments_pub.publish(to_detection_array(result, msg.header))
-        labels = self.bridge.cv2_to_imgmsg(label_image(result, msg.height, msg.width), encoding="mono8")
+        labels = self.bridge.cv2_to_imgmsg(label_image(
+            result, msg.height, msg.width), encoding="mono8")
         labels.header = msg.header
         self.labels_pub.publish(labels)
         if self.overlay_pub.get_subscription_count() > 0:

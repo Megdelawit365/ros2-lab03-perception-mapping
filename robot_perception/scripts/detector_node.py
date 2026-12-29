@@ -56,7 +56,7 @@ def to_detection_array(result, header):
         detection.bbox.size_x = w
         detection.bbox.size_y = h
         hypothesis = ObjectHypothesisWithPose()
-        hypothesis.hypothesis.class_id = result.names[int(box.cls)]
+        hypothesis.hypothesis.class_id = str(int(box.cls))
         hypothesis.hypothesis.score = float(box.conf)
         detection.results.append(hypothesis)
         array.detections.append(detection)
@@ -81,9 +81,12 @@ class DetectorNode(Node):
         self.bridge = CvBridge()
 
         # depth 1: drop stale frames while the model is busy
-        self.create_subscription(Image, "camera/image", self.on_image, QoSProfile(depth=1))
-        self.detections_pub = self.create_publisher(Detection2DArray, "detections", 10)
-        self.overlay_pub = self.create_publisher(Image, "detections/overlay", 1)
+        self.create_subscription(
+            Image, "camera/image", self.on_image, QoSProfile(depth=1))
+        self.detections_pub = self.create_publisher(
+            Detection2DArray, "detections", 10)
+        self.overlay_pub = self.create_publisher(
+            Image, "detections/overlay", 1)
         self.get_logger().info(f"Detecting with {model_path}")
 
     def on_image(self, msg):

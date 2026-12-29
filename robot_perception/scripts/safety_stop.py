@@ -38,10 +38,13 @@ import rclpy
 from cv_bridge import CvBridge
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
+from rclpy.exceptions import ParameterUninitializedException
+from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, Image
 from vision_msgs.msg import Detection2DArray
+
 
 CONTROL_RATE_HZ = 10.0
 
@@ -56,22 +59,39 @@ class SafetyStop(Node):
         self.declare_parameter("min_pixels", 200)
         self.declare_parameter("timeout", 1.0)
 
+        self.declare_parameter("stop_classes", Parameter.Type.INTEGER_ARRAY)
+
+        try:
+            stop_classes = list(self.get_parameter("stop_classes").value)
+        except ParameterUninitializedException:
+            stop_classes = []
+
+        self.stop_classes = set(stop_classes)
+        self.allowed_labels = None
+
         self.mode = self.get_parameter("mode").value
         if self.mode not in ("boxes", "masks"):
             raise ValueError(f"mode must be boxes or masks, not {self.mode}")
 
         self.bridge = CvBridge()
-        self.image_size = None   # (width, height), from camera_info or the label image
+        # (width, height), from camera_info or the label image
+        self.image_size = None
         self.blocked = False
         self.blocking = ""
         self.last_perception = None
 
         if self.mode == "boxes":
-            self.create_subscription(Detection2DArray, "detections", self.on_detections, 10)
-            self.create_subscription(CameraInfo, "camera/camera_info", self.on_camera_info, 10)
+            self.create_subscription(
+                Detection2DArray, "detections", self.on_detections, 10)
+            self.create_subscription(
+                CameraInfo, "camera/camera_info", self.on_camera_info, 10)
         else:
-            self.create_subscription(Image, "segments/labels", self.on_labels, 10)
-        self.create_subscription(Image, "camera/image", self.on_image, QoSProfile(depth=1))
+            self.create_subscription(
+                Image, "segments/labels", self.on_labels, 10)
+            self.create_subscription(
+                Detection2DArray, "segments", self.on_segments, 10)
+        self.create_subscription(
+            Image, "camera/image", self.on_image, QoSProfile(depth=1))
 
         self.cmd_pub = self.create_publisher(Twist, "cmd_vel", 10)
         self.overlay_pub = self.create_publisher(Image, "path/overlay", 1)
@@ -94,6 +114,15 @@ class SafetyStop(Node):
         x1, y1, x2, y2 = self.path_area()
         self.blocked = False
         for detection in msg.detections:
+            if detection.results:
+                try:
+                    class_id = int(detection.results[0].hypothesis.class_id)
+                except (TypeError, ValueError):
+                    continue
+
+                if self.stop_classes and class_id not in self.stop_classes:
+                    continue
+
             box = detection.bbox
             bx1 = box.center.position.x - box.size_x / 2
             by1 = box.center.position.y - box.size_y / 2
@@ -105,15 +134,44 @@ class SafetyStop(Node):
                 break
         self.last_perception = self.get_clock().now()
 
+    def on_segments(self, msg):
+        self.allowed_labels = set()
+
+        for label_number, detection in enumerate(msg.detections, start=1):
+            if not detection.results:
+                continue
+
+            try:
+                class_id = int(detection.results[0].hypothesis.class_id)
+            except (TypeError, ValueError):
+                continue
+
+            if not self.stop_classes or class_id in self.stop_classes:
+                self.allowed_labels.add(label_number)
+
     def on_labels(self, msg):
         labels = self.bridge.imgmsg_to_cv2(msg, desired_encoding="mono8")
         self.image_size = (msg.width, msg.height)
+
         x1, y1, x2, y2 = (int(v) for v in self.path_area())
         inside = labels[y1:y2, x1:x2]
-        counts = np.bincount(inside.ravel(), minlength=2)[1:]
-        self.blocked = counts.size > 0 and counts.max() >= self.get_parameter("min_pixels").value
-        if self.blocked:
-            self.blocking = f"object {int(counts.argmax()) + 1}"
+
+        counts = np.bincount(inside.ravel(), minlength=256)
+
+        if self.allowed_labels is None:
+            allowed_labels = range(1, 256)
+        else:
+            allowed_labels = self.allowed_labels
+
+        self.blocked = False
+        self.blocking = "object"
+
+        for label_number in allowed_labels:
+            if counts[label_number] >= self.get_parameter("min_pixels").value:
+                self.blocked = True
+                self.blocking = f"COCO object label {label_number}"
+                break
+
         self.last_perception = self.get_clock().now()
 
     def on_image(self, msg):
@@ -137,7 +195,8 @@ class SafetyStop(Node):
         if not stale and not self.blocked:
             cmd.linear.x = self.get_parameter("speed").value
         elif not stale:
-            self.get_logger().info(f"Stopped: {self.blocking} in the path", throttle_duration_sec=2.0)
+            self.get_logger().info(
+                f"Stopped: {self.blocking} in the path", throttle_duration_sec=2.0)
         self.cmd_pub.publish(cmd)
 
     def stop(self):

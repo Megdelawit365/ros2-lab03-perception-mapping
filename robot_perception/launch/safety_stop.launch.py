@@ -19,29 +19,41 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     pkg_share = get_package_share_directory("robot_perception")
-    stop_on = LaunchConfiguration("stop_on")
+    stop_classes = LaunchConfiguration("stop_classes")
 
     # boxes: detection.launch.py, masks: segmentation.launch.py
     perception = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PythonExpression([
-            "'", os.path.join(pkg_share, "launch"), "/' + ('detection' if '", stop_on,
+            "'", os.path.join(
+                pkg_share, "launch"), "/' + ('detection' if '", stop_on,
             "' == 'boxes' else 'segmentation') + '.launch.py'"
         ])),
-        launch_arguments={"gui": LaunchConfiguration("gui"), "viewer": LaunchConfiguration("viewer")}.items(),
+        launch_arguments={"gui": LaunchConfiguration(
+            "gui"), "viewer": LaunchConfiguration("viewer")}.items(),
     )
 
     stop = Node(
         package="robot_perception",
         executable="safety_stop.py",
-        parameters=[{"mode": stop_on, "use_sim_time": True}],
-        output="screen",
+        parameters=[{
+            "mode": stop_on,
+            "stop_classes": stop_classes,
+            "use_sim_time": True
+        }],        output="screen",
     )
 
     return LaunchDescription([
-        DeclareLaunchArgument("gui", default_value="true", description="Open the Gazebo window and RViz"),
-        DeclareLaunchArgument("viewer", default_value="true", description="Show the camera in an OpenCV window"),
+        DeclareLaunchArgument("gui", default_value="true",
+                              description="Open the Gazebo window and RViz"),
+        DeclareLaunchArgument("viewer", default_value="true",
+                              description="Show the camera in an OpenCV window"),
         DeclareLaunchArgument("stop_on", default_value="boxes", choices=["boxes", "masks"],
                               description="What the safety stop checks: boxes or masks"),
+        DeclareLaunchArgument(
+            "stop_classes",
+            default_value="[]",
+            description="COCO class ids to stop for; [] means all classes"
+        ),
         perception,
         stop,
     ])
